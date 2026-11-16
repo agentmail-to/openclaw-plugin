@@ -90,10 +90,12 @@ describe("AgentMail reply-only outbound", () => {
     expect(messageId).toBe("msg_1");
     expect(request).toEqual({
       text: "Hello",
+      html: expect.stringContaining(">Hello</p>"),
       attachments: [expect.objectContaining({ filename: "proof.txt" })],
       to: ["sender@example.com"],
       replyAll: false,
     });
+    expect((request as { html?: string }).html).toContain("<!doctype html>");
     expect(request).not.toHaveProperty("cc");
     expect(request).not.toHaveProperty("bcc");
     expect(request).not.toHaveProperty("replyTo");
@@ -257,27 +259,40 @@ describe("AgentMail reply-only outbound", () => {
     ).rejects.toThrow("triggering message");
   });
 
-  it("refuses delivery without a durable queue id", async () => {
-    await expect(
-      sendAgentMailReply(
-        {
-          cfg: {
-            channels: {
-              agentmail: {
-                apiKey: "key",
-                inboxId: "inbox_1",
-                allowFrom: ["sender@example.com"],
-              },
+  it("derives a stable idempotency key when the bridge omits the durable queue id", async () => {
+    reply.mockClear();
+    get.mockClear();
+    const context = (text: string) =>
+      ({
+        cfg: {
+          channels: {
+            agentmail: {
+              apiKey: "key",
+              inboxId: "inbox_1",
+              allowFrom: ["sender@example.com"],
             },
           },
-          to: "message:msg_1",
-          text: "Hello",
-          replyToId: "msg_1",
-          replyToIdSource: "implicit",
         },
-        { client: client() },
-      ),
-    ).rejects.toThrow("durable OpenClaw delivery queue ID");
+        to: "message:msg_1",
+        text,
+        replyToId: "msg_1",
+        replyToIdSource: "implicit",
+      }) as never;
+
+    await sendAgentMailReply(context("Hello"), { client: client() });
+    await sendAgentMailReply(context("Hello"), { client: client() });
+    await sendAgentMailReply(context("Different body"), { client: client() });
+
+    expect(reply).toHaveBeenCalledTimes(3);
+    const keys = reply.mock.calls.map((call) => call[3]?.idempotencyKey);
+    for (const key of keys) {
+      expect(key).toMatch(/^openclaw-agentmail-[a-f0-9]{64}$/u);
+    }
+    // Same triggering message + same body ⇒ same key, so a provider retry dedupes.
+    expect(keys[1]).toBe(keys[0]);
+    // A different body is a different reply and must not reuse the key.
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(reply.mock.calls[0]?.[2]).toHaveProperty("html");
   });
 
   it("reconciles an unknown send with the same queue-derived idempotency key", async () => {

@@ -157,9 +157,13 @@ async function sendBoundAgentMailReply(
   options: { client?: AgentMailClient },
 ) {
   const account = resolveAgentMailAccount(ctx.cfg, ctx.accountId);
-  if (!ctx.deliveryQueueId) {
-    throw new Error("AgentMail replies require a durable OpenClaw delivery queue ID.");
-  }
+  const text = (ctx.payload?.text ?? ctx.text)?.trim() || undefined;
+  // A final reply can be delivered through the legacy `outbound.sendText` bridge, which builds its
+  // send context without `deliveryQueueId`. Throwing there loses the reply: nothing reaches the
+  // provider, nothing is queued, and no retry is recorded. Fall back to a deterministic key derived
+  // from the triggering message and body so a repeated attempt still dedupes on the provider side.
+  const replyQueueId =
+    ctx.deliveryQueueId ?? `reply-${sha256Hex(`${triggeringMessageId}\n${text ?? ""}`)}`;
   const client = options.client ?? createAgentMailClient(account);
   // The provider otherwise prefers the original Reply-To header over From. Re-hydrate the
   // triggering message and explicitly bind `to` to the same authoritative sender we authorize
@@ -194,7 +198,6 @@ async function sendBoundAgentMailReply(
     ...(ctx.mediaLocalRoots ? { mediaLocalRoots: ctx.mediaLocalRoots } : {}),
     ...(ctx.mediaReadFile ? { mediaReadFile: ctx.mediaReadFile } : {}),
   });
-  const text = (ctx.payload?.text ?? ctx.text)?.trim() || undefined;
   const html = text ? renderEmailHtml(text) : undefined;
   if (!text && attachments.length === 0) {
     throw new Error("AgentMail reply must contain text or at least one attachment.");
@@ -210,7 +213,7 @@ async function sendBoundAgentMailReply(
       to: [sender.address],
       replyAll: false,
     },
-    { idempotencyKey: idempotencyKey(ctx.deliveryQueueId) },
+    { idempotencyKey: idempotencyKey(replyQueueId) },
   );
   return {
     channel: "agentmail" as const,
