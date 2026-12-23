@@ -2,6 +2,9 @@
   "id": "agentmail",
   "name": "AgentMail",
   "description": "AgentMail for OpenClaw: Official email plugin and email channel for OpenClaw. Your agent gets its own inbox.",
+  "homepage": "https://www.agentmail.to",
+  "privacyPolicyUrl": "https://www.agentmail.to/legal/privacy",
+  "termsOfServiceUrl": "https://www.agentmail.to/legal/terms",
   "version": "0.2.3",
   "configSchema": {
     "type": "object",
