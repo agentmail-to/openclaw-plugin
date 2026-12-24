@@ -1,3 +1,4 @@
+import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/account-id";
 import { formatNormalizedAllowFromEntries } from "openclaw/plugin-sdk/allow-from";
 import {
   createHybridChannelConfigAdapter,
@@ -6,6 +7,10 @@ import {
 import { createChatChannelPlugin, type ChannelPlugin } from "openclaw/plugin-sdk/channel-core";
 import { defineChannelMessageAdapter } from "openclaw/plugin-sdk/channel-outbound";
 import { createEmptyChannelDirectoryAdapter } from "openclaw/plugin-sdk/directory-runtime";
+import {
+  createComputedAccountStatusAdapter,
+  createDefaultChannelRuntimeState,
+} from "openclaw/plugin-sdk/status-helpers";
 import {
   inspectAgentMailAccount,
   isAgentMailAccountConfigured,
@@ -148,23 +153,29 @@ export const agentMailPlugin: ChannelPlugin<ResolvedAgentMailAccount, AgentMailP
           });
         },
       },
-      status: {
-        buildAccountSnapshot: ({ account }) => ({
-          accountId: account.accountId,
-          name: account.inboxId || "AgentMail",
-          enabled: account.enabled,
-          configured: isAgentMailAccountConfigured(account),
-          statusState: !account.enabled
-            ? "disabled"
-            : isAgentMailAccountConfigured(account)
-              ? "configured"
-              : "unconfigured",
-        }),
+      status: createComputedAccountStatusAdapter<ResolvedAgentMailAccount, AgentMailProbe>({
+        defaultRuntime: createDefaultChannelRuntimeState(DEFAULT_ACCOUNT_ID),
+        resolveAccountSnapshot: ({ account }) => {
+          const configured = isAgentMailAccountConfigured(account);
+          return {
+            accountId: account.accountId,
+            name: account.inboxId || "AgentMail",
+            enabled: account.enabled,
+            configured,
+            extra: {
+              statusState: !account.enabled
+                ? "disabled"
+                : configured
+                  ? "configured"
+                  : "unconfigured",
+            },
+          };
+        },
         probeAccount: async ({ account }) => await probeAgentMailAccount({ account }),
         buildCapabilitiesDiagnostics: async ({ account }) => ({
           lines: collectAgentMailStartupWarnings(account).map((text) => ({ text, tone: "warn" })),
         }),
-      },
+      }),
       secrets: { secretTargetRegistryEntries, collectRuntimeConfigAssignments },
       agentPrompt: {
         messageToolHints: () => [
