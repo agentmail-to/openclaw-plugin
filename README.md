@@ -153,7 +153,7 @@ installed. Sandboxed agents need permission to execute this host command.
 
 ```bash
 npm install
-npm run build          # tsc
+npm run build          # compile TypeScript and bundle runtime dependencies
 npm run cli:prepare    # fetch + verify the current platform's pinned AgentMail CLI
 npm run plugin:build   # build + prepare CLI + regenerate openclaw.plugin.json
 npm run plugin:check   # fail if the manifest is stale

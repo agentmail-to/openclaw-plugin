@@ -1,4 +1,5 @@
-import { AgentMailError, type AgentMailClient } from "agentmail";
+import type { AgentMailClient } from "agentmail";
+import { AgentMailError } from "../../dependencies/agentmail.js";
 import type {
   ChannelMessageSendPayloadContext,
   ChannelMessageSendTextContext,

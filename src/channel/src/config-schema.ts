@@ -8,7 +8,7 @@ import { buildSecretInputSchema } from "openclaw/plugin-sdk/secret-input";
 // come from the SAME zod copy the SDK helpers (buildChannelConfigSchema, buildSecretInputSchema)
 // use, or structural type mismatches and per-copy registries break sensitive-path registration —
 // that is why package.json pins zod to the exact version OpenClaw depends on, so npm hoists one copy.
-import { z } from "zod";
+import { z } from "../../dependencies/zod.js";
 
 // Per-message media buffer limits (MiB), co-located: the default applied when unset, and the
 // documented upper bound the schema enforces.

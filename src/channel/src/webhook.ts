@@ -3,7 +3,7 @@ import {
   isRequestBodyLimitError,
   readRequestBodyWithLimit,
 } from "openclaw/plugin-sdk/webhook-ingress";
-import { Webhook } from "svix";
+import { Webhook } from "../../dependencies/svix.js";
 import { type AgentMailLog, errorText } from "./log.js";
 import {
   agentMailInboxIdsEqual,
