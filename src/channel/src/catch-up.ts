@@ -557,7 +557,7 @@ export async function createAgentMailCatchUpSession(params: {
           : effectiveHighWaterAtMs - AGENTMAIL_REST_CATCH_UP_OVERLAP_MS;
       const afterMs = resumableCheckpoint
         ? resumableCheckpoint.afterAtMs
-        : Math.max(0, baseAfterMs, recoveryFloorMs);
+        : Math.max(effectiveBaselineAtMs, baseAfterMs, recoveryFloorMs);
       let highWaterAtMs = Math.max(
         effectiveHighWaterAtMs,
         Math.min(sweepAtMs, resumableCheckpoint?.highWaterAtMs ?? 0),
@@ -603,6 +603,13 @@ export async function createAgentMailCatchUpSession(params: {
             params.account.inboxId,
           );
           const providerCreatedAt = resolveAgentMailTimestampMs(message.createdAt);
+          // Older checkpoints can carry an overlap that starts before monitoring. Keep their
+          // page tokens usable, but do not admit history from that window. Prefer provider
+          // creation time so a sender-authored date cannot make old mail look newly received.
+          const providerArrivalAtMs = providerCreatedAt ?? providerReceivedAt;
+          if (providerArrivalAtMs !== null && providerArrivalAtMs < effectiveBaselineAtMs) {
+            continue;
+          }
           // Retention is filtered on the SAME effective provider time the row is admitted with,
           // below. Checking only message.timestamp would let a malformed sender date fall through
           // to the createdAt fallback unfiltered, re-admitting mail whose tombstone already expired.
@@ -714,7 +721,9 @@ export async function createAgentMailCatchUpSession(params: {
         store,
         key,
         baselineAtMs: effectiveBaselineAtMs,
-        highWaterAtMs,
+        // The completed sweep covered this bound even if it had no rows. A resumed sweep only
+        // covers its original bound, not the time at which its last page was processed.
+        highWaterAtMs: sweepAtMs,
         established: true,
         upperBoundAtMs: runAtMs,
         generation,
