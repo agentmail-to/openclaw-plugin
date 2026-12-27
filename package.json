@@ -21,7 +21,7 @@
     "node": ">=22.22.3 <23 || >=24.15.0 <25 || >=25.9.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/bundle-dependencies.mjs",
     "cli:prepare": "node scripts/prepare-agentmail-cli.mjs",
     "plugin:build": "npm run build && npm run cli:prepare && node scripts/build-manifest.mjs",
     "plugin:check": "npm run build && node scripts/build-manifest.mjs --check",
@@ -41,16 +41,15 @@
   "peerDependencies": {
     "openclaw": ">=2026.8.1-beta.2"
   },
-  "dependencies": {
-    "agentmail": "^0.5.16",
-    "svix": "^1.96.1",
-    "zod": "4.4.3"
-  },
   "devDependencies": {
+    "agentmail": "^0.5.16",
+    "esbuild": "0.28.1",
     "fflate": "^0.8.3",
     "openclaw": "2026.8.1-beta.2",
+    "svix": "^1.96.1",
     "typescript": "^5.9.0",
-    "vitest": "^3.2.0"
+    "vitest": "^3.2.0",
+    "zod": "4.4.3"
   },
   "openclaw": {
     "extensions": [

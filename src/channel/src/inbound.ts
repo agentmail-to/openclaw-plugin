@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
-import { AgentMailError, type AgentMail, type AgentMailClient } from "agentmail";
+import type { AgentMail, AgentMailClient } from "agentmail";
+import { AgentMailError } from "../../dependencies/agentmail.js";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import type { PluginRuntime } from "openclaw/plugin-sdk/plugin-runtime";
 import { buildAgentSessionKey, parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
