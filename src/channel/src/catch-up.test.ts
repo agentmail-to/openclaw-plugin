@@ -289,7 +289,7 @@ describe("AgentMail durable REST catch-up", () => {
     expect(list).toHaveBeenCalledWith(
       "inbox_1",
       expect.objectContaining({
-        after: new Date(Math.max(0, 900 - AGENTMAIL_REST_CATCH_UP_OVERLAP_MS)),
+        after: new Date(500),
       }),
       expect.any(Object),
     );
@@ -410,7 +410,7 @@ describe("AgentMail durable REST catch-up", () => {
       3,
       "inbox_1",
       expect.objectContaining({
-        after: new Date(Math.max(0, 1_200 - AGENTMAIL_REST_CATCH_UP_OVERLAP_MS)),
+        after: new Date(1_000),
       }),
       expect.any(Object),
     );
@@ -506,7 +506,7 @@ describe("AgentMail durable REST catch-up", () => {
     expect(list).toHaveBeenLastCalledWith(
       "inbox_1",
       expect.objectContaining({
-        after: new Date(nowMs - AGENTMAIL_REST_CATCH_UP_OVERLAP_MS),
+        after: new Date(nowMs),
       }),
       expect.any(Object),
     );
@@ -589,10 +589,7 @@ describe("AgentMail durable REST catch-up", () => {
       now: () => 1_000,
     });
     const receive = vi.fn(async () => undefined);
-    // Establish the cursor; high-water advances to 5_000.
     await session.run({ receive, abortSignal: new AbortController().signal });
-    // A normal established run would list from max(0, 5_000 - overlap) = 0; the deep sweep instead
-    // lists from the baseline (1_000) so back-dated mail below the overlap window is recovered.
     await session.run({
       receive,
       abortSignal: new AbortController().signal,
@@ -627,6 +624,72 @@ describe("AgentMail durable REST catch-up", () => {
     );
   });
 
+  it("never widens a new account's periodic window into pre-monitoring mail", async () => {
+    const baseline = 1_000_000;
+    let nowMs = baseline;
+    const rows = [
+      message({ id: "history", timestamp: baseline - 1_000 }),
+      message({ id: "new", timestamp: baseline + 1_000 }),
+    ];
+    const list = vi.fn(async (_inboxId: string, { after }: { after: Date }) => ({
+      messages: rows.filter((row) => row.timestamp.getTime() > after.getTime()),
+    }));
+    const session = await createAgentMailCatchUpSession({
+      account,
+      client: { inboxes: { messages: { list } } } as never,
+      store: memoryStore<AgentMailCatchUpCursor>(),
+      now: () => nowMs,
+    });
+    const receive = vi.fn(async (_record: AgentMailIngressRecord) => undefined);
+    const abortSignal = new AbortController().signal;
+
+    nowMs += AGENTMAIL_CATCH_UP_INTERVAL_MS;
+    await session.run({ receive, abortSignal });
+    nowMs += AGENTMAIL_CATCH_UP_INTERVAL_MS;
+    await session.run({ receive, abortSignal });
+
+    expect(receive.mock.calls.map(([record]) => record.messageId)).toEqual(["new", "new"]);
+    expect(list.mock.calls.map(([, query]) => query.after.getTime())).toEqual([
+      baseline,
+      baseline,
+    ]);
+  });
+
+  it("moves the idle overlap forward while deep recovery still finds late arrivals", async () => {
+    const baseline = 1_000_000;
+    let nowMs = baseline;
+    const store = memoryStore<AgentMailCatchUpCursor>();
+    const key = sha256Hex("default\ninbox_1");
+    const rows = [message({ id: "original", timestamp: baseline + 1_000 })];
+    const list = vi.fn(async (_inboxId: string, { after }: { after: Date }) => ({
+      messages: rows.filter((row) => row.timestamp.getTime() > after.getTime()),
+    }));
+    const session = await createAgentMailCatchUpSession({
+      account,
+      client: { inboxes: { messages: { list } } } as never,
+      store,
+      now: () => nowMs,
+    });
+    const receive = vi.fn(async (_record: AgentMailIngressRecord) => undefined);
+    const abortSignal = new AbortController().signal;
+
+    for (let minute = 0; minute < 15; minute += 1) {
+      nowMs += AGENTMAIL_CATCH_UP_INTERVAL_MS;
+      await session.run({ receive, abortSignal });
+    }
+    expect(receive).toHaveBeenCalledTimes(6);
+    expect((await store.lookup(key))?.highWaterAtMs).toBe(nowMs);
+
+    // A row can become visible after its provider timestamp has left the normal overlap.
+    rows.push(message({ id: "delayed", timestamp: baseline + 2_000, createdAtMs: nowMs }));
+    receive.mockClear();
+    nowMs += AGENTMAIL_CATCH_UP_INTERVAL_MS;
+    await session.run({ receive, abortSignal });
+    expect(receive).not.toHaveBeenCalled();
+    await session.run({ receive, abortSignal, sinceBaseline: true });
+    expect(receive.mock.calls.map(([record]) => record.messageId)).toContain("delayed");
+  });
+
   it("floors an idle high-water sweep at the durable recovery horizon", async () => {
     const store = memoryStore<never>();
     const list = vi.fn(async () => ({ count: 0, messages: [] }));
@@ -641,8 +704,7 @@ describe("AgentMail durable REST catch-up", () => {
     await session.run({ receive, abortSignal: new AbortController().signal }); // establish, highWater≈1_000
     nowMs = 1_000 + AGENTMAIL_DURABLE_PENDING_TTL_MS + 24 * 60 * 60 * 1000;
     await session.run({ receive, abortSignal: new AbortController().signal }); // normal high-water sweep
-    // The high-water cursor never advanced, so the sweep is bounded by the same 30-day horizon as
-    // durable pending ingress and completed tombstones.
+    // A saved cursor may be older than the 30-day durable ingress and tombstone horizon.
     const expectedFloor = nowMs - AGENTMAIL_DURABLE_PENDING_TTL_MS;
     expect(list).toHaveBeenLastCalledWith(
       "inbox_1",
@@ -924,7 +986,7 @@ describe("AgentMail durable REST catch-up", () => {
       pageToken: "deep_page_2",
       sinceBaseline: true,
     });
-    expect((await store.lookup(key))?.highWaterAtMs).toBe(1_400_000);
+    expect((await store.lookup(key))?.highWaterAtMs).toBe(2_000_000);
 
     nowMs = 3_000_000;
     await session.run({
@@ -938,7 +1000,7 @@ describe("AgentMail durable REST catch-up", () => {
       expect.any(Object),
     );
     expect((await store.lookup(key))?.checkpoints?.deep).toBeUndefined();
-    expect((await store.lookup(key))?.highWaterAtMs).toBe(1_400_000);
+    expect((await store.lookup(key))?.highWaterAtMs).toBe(2_000_000);
   });
 
   it("resumes a normal continuation while a deep continuation is paused", async () => {
@@ -1062,6 +1124,51 @@ describe("AgentMail durable REST catch-up", () => {
     expect((await store.lookup(key))?.checkpoints?.deep).toBeUndefined();
   });
 
+  it("resumes a legacy overlap without admitting provider history from before monitoring", async () => {
+    const store = memoryStore<AgentMailCatchUpCursor>();
+    const key = sha256Hex("default\ninbox_1");
+    const baseline = 1_000_000;
+    const sweepAtMs = baseline + 60_000;
+    await store.register(key, {
+      version: 1,
+      baselineAtMs: baseline,
+      highWaterAtMs: baseline,
+      established: true,
+      checkpoint: {
+        afterAtMs: baseline - AGENTMAIL_REST_CATCH_UP_OVERLAP_MS,
+        beforeAtMs: sweepAtMs + 1,
+        pageToken: "legacy_page_2",
+        highWaterAtMs: baseline,
+        sinceBaseline: false,
+      },
+    });
+    const list = vi.fn(async () => ({
+      messages: [
+        message({ id: "prior_mail", timestamp: baseline + 30, createdAtMs: baseline - 30 }),
+        message({ id: "new_backdated_mail", timestamp: baseline - 40, createdAtMs: baseline + 40 }),
+      ],
+    }));
+    const session = await createAgentMailCatchUpSession({
+      account,
+      client: { inboxes: { messages: { list } } } as never,
+      store,
+      now: () => sweepAtMs + AGENTMAIL_CATCH_UP_INTERVAL_MS,
+    });
+    const receive = vi.fn(async (_record: AgentMailIngressRecord) => undefined);
+
+    await session.run({ receive, abortSignal: new AbortController().signal });
+
+    expect(list).toHaveBeenCalledWith(
+      "inbox_1",
+      expect.objectContaining({ pageToken: "legacy_page_2" }),
+      expect.any(Object),
+    );
+    expect(receive.mock.calls.map(([record]) => record.messageId)).toEqual(["new_backdated_mail"]);
+    const cursor = await store.lookup(key);
+    expect(cursor?.checkpoints).toBeUndefined();
+    expect(cursor?.highWaterAtMs).toBe(sweepAtMs);
+  });
+
   it("admits a future-dated message once instead of on every sweep", async () => {
     const store = memoryStore<AgentMailCatchUpCursor>();
     const key = sha256Hex("default\ninbox_1");
@@ -1102,7 +1209,7 @@ describe("AgentMail durable REST catch-up", () => {
     const settled = await store.lookup(key);
     expect(receive.mock.calls.map(([record]) => record.messageId)).toEqual(["future", "future"]);
     expect(settled?.futureAdmissions).toBeUndefined();
-    expect(settled?.highWaterAtMs).toBe(futureAtMs);
+    expect(settled?.highWaterAtMs).toBe(nowMs);
   });
 
   it("memoizes a future-dated row whose sender date is malformed", async () => {
@@ -1190,6 +1297,7 @@ describe("AgentMail durable REST catch-up", () => {
     // Rewinding the sweep bound must not make past mail look like sender skew.
     expect((await store.lookup(key))?.futureAdmissions).toBeUndefined();
     expect(log.warn).not.toHaveBeenCalled();
+    expect((await store.lookup(key))?.highWaterAtMs).toBe(baseAtMs);
   });
 
   it("keeps the furthest-future ids when the memo overflows its bounds", async () => {
